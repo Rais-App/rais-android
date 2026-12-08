@@ -23,7 +23,7 @@ Your **server** creates the payment and owns the amount and the secret key. The 
 ```kotlin
 // build.gradle.kts (app)
 dependencies {
-    implementation("app.rais:rais-android:1.0.0")
+    implementation("app.rais:rais-android:1.1.0")
 }
 ```
 

@@ -7,7 +7,7 @@ plugins {
 }
 
 // The version of the SDK: one place (also sent to the checkout page, and shown in its user agent).
-val raisVersion = "1.0.0"
+val raisVersion = "1.1.0"
 group = "app.rais"
 version = raisVersion
 

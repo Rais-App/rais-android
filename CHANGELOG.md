@@ -2,7 +2,7 @@
 
 All notable changes to the Raïs Android SDK. The SDK follows [semantic versioning](https://semver.org). The checkout page itself is hosted by Raïs and improves without an SDK release; changes to what the page sends the app are announced here first.
 
-## Unreleased
+## 1.1.0 (2026-12-08)
 
 - **Send the code again** on the bank's code screen, for a card whose issuer offers it (Edahabia, Algérie Poste): a button under the code cells, available again after a short pause (a text message needs time to arrive), saying how many sends are left and gone when none is. The server decides when it is offered (`resend` in the answer that asks for the code) and words it in the payer's language (`otp.resend`, `js.otp_resent`, `js.otp_resend_wait`, `js.otp_resend_left`, `js.code.resend_*`); against an older server, or for a bank's card, nothing changes and nothing shows. Server (additive): `POST /pay/{id}/otp/resend`.
 - **Pay with Raïs**, first on the screen when the store can be paid from a Raïs wallet: with the Raïs app (`app.rais.wallet`: it opens on the payment, the payer confirms and the app brings them back to your app through the payment's `success_url`), or, without the app, by signing in with Raïs on the Raïs website in a Custom Tab and then paying from the balance or a saved card in the SDK's own screen. No configuration. The SDK's manifest no longer carries a `<queries>` entry (the app is opened by an explicit intent); it adds one small exported activity that receives the website's answer on the scheme `raiscb-androidsdk` (override the string `rais_callback_scheme` to give an app a scheme of its own).
