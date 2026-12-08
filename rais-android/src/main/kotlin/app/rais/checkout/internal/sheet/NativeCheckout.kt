@@ -671,7 +671,9 @@ internal class NativeCheckout(
                 load(Reading.BehindThePage) { api.sheet(order = step.order, fresh = step.order == null) }
             }
             is CheckoutApi.Step.Code -> {
-                val page = CodeView(ui, context, step.maskedCard, sheet?.pay?.otpLength ?: 6)
+                val page = CodeView(ui, context, step.maskedCard, step.otpLength ?: sheet?.pay?.otpLength ?: 6)
+                page.onResend = { resendCode() }
+                page.offerResend(step.resendLeft)
                 page.code.onChange = {
                     page.setProblem(null)
                     primary.isEnabled = page.code.isComplete
@@ -774,6 +776,7 @@ internal class NativeCheckout(
                     // the bank refused this code but its step goes on
                     codeView.code.code = ""
                     codeView.setProblem(context.words["js.otp_wrong"])
+                    refusal.resendLeft?.let { codeView.updateResendLeft(it) }
                     primary.isEnabled = false
                     codeView.code.focus()
                 } else if (refusal.status == 429 || refusal.code == "in_progress" || refusal.code == "gateway_unreachable") {
@@ -785,6 +788,39 @@ internal class NativeCheckout(
             } catch (_: Exception) {
                 if (finished) return@launch
                 setBusy(false)
+                showNotice(context.words["js.connection"])
+            }
+        }
+    }
+
+    /** "Send the code again" (a card whose issuer offers it): the issuer sends a new one-time password. */
+    private fun resendCode() {
+        val api = api ?: return
+        val codeView = codeView ?: return
+        val context = context ?: return
+        showNotice(null)
+        codeView.resendInProgress()
+        scope.launch {
+            try {
+                val sent = api.resendCode()
+                if (finished) return@launch
+                codeView.didResend(sent.left, sent.retryAfter)
+                primary.isEnabled = false
+                codeView.code.focus()
+            } catch (error: CancellationException) {
+                throw error
+            } catch (refusal: Refusal) {
+                if (finished) return@launch
+                if (refusal.code == "otp_over") {
+                    returnToPayment(context.words.describing(refusal))   // the step is over: back to the ways to pay, with the reason
+                    return@launch
+                }
+                val none = refusal.code == "resend_exhausted" || refusal.code == "resend_unavailable"
+                codeView.didNotResend(refusal.retryAfter, if (none) 0 else refusal.resendLeft)
+                showNotice(context.words.describing(refusal))
+            } catch (_: Exception) {
+                if (finished) return@launch
+                codeView.didNotResend(null, null)
                 showNotice(context.words["js.connection"])
             }
         }

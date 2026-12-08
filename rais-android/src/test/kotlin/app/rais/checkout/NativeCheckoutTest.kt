@@ -291,3 +291,46 @@ class CookieJarTest {
         assertFalse(CookieJar.pathMatches("/", "/pay"))
     }
 }
+
+/** "Send the code again": what the issuer's offer and its refusals look like to the screen. The same cases as rais-ios NativeCheckoutTests. */
+class CodeResendTest {
+    private val id = "95855e6f-fcbd-44cb-ac78-5e2c36cf8b0f"
+    private fun api(): CheckoutApi {
+        val url = "https://pay.rais.app/pay/$id"
+        return CheckoutApi(url, Location.of(url)!!, null)
+    }
+
+    @Test fun anIssuerThatLetsThePayerAskAgainSaysSoWithTheStepThatAsksForTheCode() {
+        val step = api().step(CheckoutApi.Answer(200, org.json.JSONObject("""{"status":"otp_required","masked_pan":"************0283","resend":{"left":2},"otp_length":5}""")))
+        step as CheckoutApi.Step.Code
+        assertEquals("************0283", step.maskedCard)
+        assertEquals(2, step.resendLeft)
+        assertEquals("an Edahabia card's issuer sends five digits, not the bank's six", 5, step.otpLength)
+    }
+
+    @Test fun aBankStepOffersNothingToSendAgain() {
+        val step = api().step(CheckoutApi.Answer(200, org.json.JSONObject("""{"status":"otp_required","masked_pan":"628058******7215"}""")))
+        step as CheckoutApi.Step.Code
+        assertNull(step.resendLeft)
+        assertNull("a bank's step names no length: the screen keeps the sheet's six", step.otpLength)
+    }
+
+    @Test fun aRefusedCodeSaysHowManySendsAreLeftAndARefusedResendSaysHowLongToWait() {
+        val wrong = api().refusal(CheckoutApi.Answer(200, org.json.JSONObject("""{"status":"error","message":"Wrong password. Please retry","retry":true,"resend":{"left":1}}""")))
+        assertTrue(wrong.retry)
+        assertEquals(1, wrong.resendLeft)
+        val tooSoon = api().refusal(CheckoutApi.Answer(429, org.json.JSONObject("""{"status":"error","code":"resend_too_soon","retry_after":12}""")))
+        assertEquals("resend_too_soon", tooSoon.code)
+        assertEquals(12, tooSoon.retryAfter)
+        assertNull(tooSoon.resendLeft)
+    }
+
+    @Test fun theWordsForItAreTheServersAndTheirPlaceholdersAreFilledByTheScreen() {
+        val words = Words(mapOf("otp.resend" to "Send the code again", "js.otp_resend_wait" to "You can ask again in {seconds} s.",
+            "js.otp_resend_left" to "Codes left: {count}", "js.code.resend_too_soon" to "Please wait a little."))
+        assertEquals("Send the code again", words["otp.resend"])
+        assertEquals("You can ask again in 17 s.", words.fill("js.otp_resend_wait", "seconds" to "17"))
+        assertEquals("Codes left: 2", words.fill("js.otp_resend_left", "count" to "2"))
+        assertEquals("Please wait a little.", words.describing(Refusal(429, "resend_too_soon", null, null, false)))
+    }
+}

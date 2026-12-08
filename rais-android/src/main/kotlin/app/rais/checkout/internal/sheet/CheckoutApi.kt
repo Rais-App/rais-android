@@ -71,9 +71,15 @@ internal class CheckoutApi(private val checkoutUrl: String, location: Location, 
         /** The attempt is over, paid or not: [order] names it at the bank (`null` for a payment from a Raïs balance). */
         data class Complete(val order: String?) : Step()
 
-        /** The bank asks for the code it sent to the cardholder. */
-        data class Code(val maskedCard: String?) : Step()
+        /**
+         * The bank asks for the code it sent to the cardholder. [resendLeft]: the card's issuer lets the payer ask for it again, this many times
+         * more. [otpLength]: how many digits the code has when this card's issuer sends one that is not the bank's six (an Edahabia card: five).
+         */
+        data class Code(val maskedCard: String?, val resendLeft: Int? = null, val otpLength: Int? = null) : Step()
     }
+
+    /** The issuer sent a new password: how many sends are left, and how long to wait before asking again. */
+    data class Resent(val left: Int?, val retryAfter: Int)
 
     sealed class Method {
         class NewCard(val card: TypedCard, val save: Boolean) : Method()
@@ -222,6 +228,16 @@ internal class CheckoutApi(private val checkoutUrl: String, location: Location, 
 
     suspend fun submitCode(code: String): Step = step(call("otp", JSONObject().put("otp", code)))
 
+    /**
+     * "Send the code again": the card's issuer sends a new one-time password (only an Edahabia card's issuer has this; a refusal says why: too soon,
+     * none left, the step is over).
+     */
+    suspend fun resendCode(): Resent {
+        val answer = call("otp/resend")
+        if (answer.json.optString("status") != "ok") throw refusal(answer)
+        return Resent(answer.json.optInt("left", -1).takeIf { it >= 0 }, answer.json.optInt("retry_after", 25))
+    }
+
     /** Abandons the bank's step that waits for its code, so the payer can start over. Moves no money. */
     suspend fun cancelCode() {
         runCatching { call("otp/cancel", closing = true) }
@@ -232,12 +248,12 @@ internal class CheckoutApi(private val checkoutUrl: String, location: Location, 
         runCatching { call("raisid/signout") }
     }
 
-    private fun step(answer: Answer): Step = when (answer.json.optString("status")) {
+    internal fun step(answer: Answer): Step = when (answer.json.optString("status")) {
         "complete" -> {
             val target = answer.json.str("redirect")
             Step.Complete(target?.let { runCatching { query(URI(it).rawQuery, "orderId") }.getOrNull() })
         }
-        "otp_required" -> Step.Code(answer.json.str("masked_pan"))
+        "otp_required" -> Step.Code(answer.json.str("masked_pan"), resendLeft(answer.json), answer.json.optInt("otp_length", -1).takeIf { it > 0 })
         else -> throw refusal(answer)
     }
 
@@ -333,7 +349,7 @@ internal class CheckoutApi(private val checkoutUrl: String, location: Location, 
 
     // ── Plumbing ──
 
-    private class Answer(val status: Int, val json: JSONObject)
+    internal class Answer(val status: Int, val json: JSONObject)
 
     class Response(val status: Int, val body: ByteArray, private val headers: Map<String, List<String>>, val finalUrl: String) {
         fun header(name: String): String? = headers[name.lowercase(Locale.ROOT)]?.firstOrNull()
@@ -365,12 +381,17 @@ internal class CheckoutApi(private val checkoutUrl: String, location: Location, 
         return Answer(response.status, json)
     }
 
-    private fun refusal(answer: Answer) = Refusal(
+    /** How many sends of the password the issuer still allows, when the answer carries the offer (`resend: {left}`). */
+    private fun resendLeft(json: JSONObject): Int? = json.optJSONObject("resend")?.optInt("left", -1)?.takeIf { it >= 0 }
+
+    internal fun refusal(answer: Answer) = Refusal(
         status = answer.status,
         code = answer.json.str("code"),
         text = answer.json.str("message"),
         field = answer.json.str("field"),
         retry = answer.json.optBoolean("retry", false),
+        resendLeft = resendLeft(answer.json),
+        retryAfter = answer.json.optInt("retry_after", -1).takeIf { it >= 0 },
     )
 
     /**

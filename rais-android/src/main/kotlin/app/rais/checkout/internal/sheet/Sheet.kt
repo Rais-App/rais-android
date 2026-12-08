@@ -274,4 +274,8 @@ internal class Refusal(
     val text: String?,
     val field: String?,
     val retry: Boolean,
+    /** A card whose issuer can send the password again (Edahabia): how many sends are left, when the answer says so. */
+    val resendLeft: Int? = null,
+    /** Seconds to wait before the password can be asked for again, when the answer says so. */
+    val retryAfter: Int? = null,
 ) : Exception("refused: ${code ?: status}")

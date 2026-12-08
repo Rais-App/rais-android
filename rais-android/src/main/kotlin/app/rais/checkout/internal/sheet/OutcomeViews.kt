@@ -20,9 +20,19 @@ internal class CodeView(context: Context, sheetContext: SheetContext, maskedCard
     private val theme = sheetContext.theme
     val code = CodeField(context, theme, length, sheetContext.words["otp.label"])
     private val problem = Label(context, theme, 13f) { theme.danger }.centered()
+    private val words = sheetContext.words
+
+    /** "Send the code again" was tapped. */
+    var onResend: (() -> Unit)? = null
+    private val resendButton = SheetButton(context, theme, SheetButton.Kind.Plain, words["otp.resend"])
+    private val resendNote = Label(context, theme, 13f) { theme.secondary }.centered()
+    private val resendRow = Stack(context, vertical = true)
+    private var resendLeft = 0
+    private var resendUntil = 0L
+    private var confirmedUntil = 0L
+    private val tick = Runnable { tickResend() }
 
     init {
-        val words = sheetContext.words
         setPadding(0, theme.dp(12), 0, 0)
         code.tag = "rais.code"
 
@@ -50,6 +60,17 @@ internal class CodeView(context: Context, sheetContext: SheetContext, maskedCard
         problem.visibility = GONE
         add(problem)
 
+        // "Send the code again": shown only for a card whose issuer offers it (offerResend); the button waits a little after each send, says how many
+        // are left, and is gone when none is.
+        resendButton.tag = "rais.code.resend"
+        resendButton.onTap { onResend?.invoke() }
+        resendNote.tag = "rais.code.resend.note"
+        resendRow.gravity = Gravity.CENTER_HORIZONTAL
+        resendRow.add(resendButton, width = WRAP, gravity = Gravity.CENTER_HORIZONTAL)
+        resendRow.add(resendNote)
+        resendRow.visibility = GONE
+        add(resendRow)
+
         val warn = Stack(context, vertical = false)
         warn.gravity = Gravity.CENTER
         warn.add(Glyph(context, R.drawable.rais_ic_warning) { theme.warning }, width = theme.dp(14), height = theme.dp(14))
@@ -57,6 +78,82 @@ internal class CodeView(context: Context, sheetContext: SheetContext, maskedCard
         warning.text = words["otp.warning"]
         warn.add(warning, before = theme.dp(6))
         add(warn, before = theme.dp(20), width = WRAP, gravity = Gravity.CENTER_HORIZONTAL)
+    }
+
+    override fun onDetachedFromWindow() {
+        removeCallbacks(tick)
+        super.onDetachedFromWindow()
+    }
+
+    /**
+     * The issuer lets the payer ask for the password again, [left] more times (`null` or 0: it does not, and nothing is shown). The button is
+     * available again after [wait] seconds: an SMS needs time to arrive, and the issuer counts every send.
+     */
+    fun offerResend(left: Int?, wait: Int = 25) {
+        if (left == null || left <= 0) {
+            resendRow.visibility = GONE
+            return
+        }
+        resendLeft = left
+        resendUntil = System.currentTimeMillis() + wait * 1000L
+        resendRow.visibility = VISIBLE
+        tickResend()
+    }
+
+    /** The issuer says how many sends are left after a refused code. */
+    fun updateResendLeft(left: Int) {
+        if (resendRow.visibility == GONE) return
+        resendLeft = left
+        tickResend()
+    }
+
+    /** A new password was sent. */
+    fun didResend(left: Int?, wait: Int) {
+        resendLeft = left ?: maxOf(0, resendLeft - 1)
+        resendUntil = System.currentTimeMillis() + wait * 1000L
+        confirmedUntil = System.currentTimeMillis() + 4000L
+        setProblem(null)
+        announceForAccessibility(words["js.otp_resent"])
+        code.code = ""
+        tickResend()
+    }
+
+    /** The tap is being answered: the button is not available twice. */
+    fun resendInProgress() {
+        resendButton.isEnabled = false
+    }
+
+    /** The tap was refused: the pause the issuer asked for (if any) and what is left are kept, and the countdown goes on. */
+    fun didNotResend(retryAfter: Int?, left: Int?) {
+        if (retryAfter != null) resendUntil = System.currentTimeMillis() + retryAfter * 1000L
+        if (left != null) resendLeft = left
+        tickResend()
+    }
+
+    private fun tickResend() {
+        removeCallbacks(tick)
+        if (resendLeft <= 0) {
+            resendRow.visibility = GONE
+            return
+        }
+        val now = System.currentTimeMillis()
+        val seconds = ((resendUntil - now + 999) / 1000).toInt()
+        when {
+            now < confirmedUntil -> {
+                resendButton.isEnabled = false
+                resendNote.text = words["js.otp_resent"]
+            }
+            seconds > 0 -> {
+                resendButton.isEnabled = false
+                resendNote.text = words.fill("js.otp_resend_wait", "seconds" to seconds.toString())
+            }
+            else -> {
+                resendButton.isEnabled = true
+                resendNote.text = words.fill("js.otp_resend_left", "count" to resendLeft.toString())
+                return
+            }
+        }
+        postDelayed(tick, 500)
     }
 
     /** Says what is wrong with the code under its cells; `null` clears it. */
