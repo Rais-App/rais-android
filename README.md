@@ -20,6 +20,15 @@ Your **server** creates the payment and owns the amount and the secret key. The 
 
 ## Install
 
+The library is published as source on GitHub (tag `1.1.0`); the Maven artifact `app.rais:rais-android` is not published yet. Until it is, build it from a checkout of this repository as a composite build, and the dependency below resolves to it:
+
+```kotlin
+// settings.gradle.kts (app)
+includeBuild("path/to/rais-android") {
+    dependencySubstitution { substitute(module("app.rais:rais-android")).using(project(":rais-android")) }
+}
+```
+
 ```kotlin
 // build.gradle.kts (app)
 dependencies {
